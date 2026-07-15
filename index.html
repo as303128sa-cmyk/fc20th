@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>周年記念パズル お絵かきツール</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+    background: #f1efe8;
+    margin: 0;
+    padding: 20px;
+    color: #2c2c2a;
+  }
+  .wrap {
+    max-width: 480px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 18px;
+    font-weight: 500;
+    text-align: center;
+    margin-bottom: 4px;
+  }
+  p.desc {
+    font-size: 13px;
+    color: #5f5e5a;
+    text-align: center;
+    margin-top: 0;
+    margin-bottom: 20px;
+  }
+  .field-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  input[type="text"] {
+    flex: 1;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid #d3d1c7;
+    font-size: 14px;
+    background: #fff;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+    background: #fff;
+    border-radius: 8px;
+    padding: 10px 12px;
+    border: 1px solid #d3d1c7;
+  }
+  .toolbar label {
+    font-size: 13px;
+    color: #5f5e5a;
+  }
+  input[type="color"] {
+    width: 36px;
+    height: 36px;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid #b4b2a9;
+    background: #fff;
+  }
+  input[type="range"] {
+    flex: 1;
+    min-width: 100px;
+  }
+  button {
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid #b4b2a9;
+    background: #fff;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  button:active {
+    transform: scale(0.98);
+  }
+  button.primary {
+    background: #2c2c2a;
+    color: #fff;
+    border-color: #2c2c2a;
+    width: 100%;
+    font-size: 15px;
+  }
+  .canvas-box {
+    background: #e1dfd6;
+    border-radius: 12px;
+    padding: 12px;
+    display: flex;
+    justify-content: center;
+    margin-bottom: 12px;
+  }
+  canvas {
+    touch-action: none;
+    background: #fff;
+    border-radius: 8px;
+    border: 1px solid #d3d1c7;
+    max-width: 100%;
+    height: auto;
+  }
+  .note {
+    font-size: 12px;
+    color: #888780;
+    text-align: center;
+    margin-top: 4px;
+  }
+  .status {
+    font-size: 13px;
+    text-align: center;
+    color: #0f6e56;
+    height: 20px;
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>周年記念パズル お絵かきツール</h1>
+  <p class="desc">人型ガイドの内側に、あなたの顔を描いてください</p>
+
+  <div class="field-row">
+    <input id="branch" type="text" placeholder="支店名（例：東京支店）" />
+    <input id="empid" type="text" placeholder="社員番号" style="max-width:120px" />
+  </div>
+
+  <div class="toolbar">
+    <label>ペン</label>
+    <input id="color" type="color" value="#2c2c2a" />
+    <label>太さ</label>
+    <input id="size" type="range" min="1" max="12" value="4" step="1" />
+    <span id="size-out" style="font-size:13px; min-width:20px;">4</span>
+    <button id="undo">戻す</button>
+    <button id="clear">クリア</button>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="canvas" width="360" height="480"></canvas>
+  </div>
+
+  <button id="download" class="primary">画像を書き出す（PNG）</button>
+  <p class="note">書き出し後、指定のNotionフォームから画像をアップロードして提出してください。</p>
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  function drawGuide(){
+    ctx.clearRect(0,0,W,H);
+    ctx.save();
+    ctx.strokeStyle = '#b4b2a9';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6,6]);
+    ctx.beginPath();
+    ctx.arc(W/2, 130, 60, 0, Math.PI*2);
+    ctx.moveTo(W/2-70, 195);
+    ctx.quadraticCurveTo(W/2, 165, W/2+70, 195);
+    ctx.lineTo(W/2+60, 420);
+    ctx.quadraticCurveTo(W/2, 445, W/2-60, 420);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+  drawGuide();
+
+  let drawing = false;
+  let strokes = [];
+  let currentStroke = null;
+
+  function pos(e){
+    const rect = canvas.getBoundingClientRect();
+    const cx = (e.touches ? e.touches[0].clientX : e.clientX);
+    const cy = (e.touches ? e.touches[0].clientY : e.clientY);
+    return {
+      x: (cx-rect.left) * (W/rect.width),
+      y: (cy-rect.top) * (H/rect.height)
+    };
+  }
+
+  function redraw(){
+    drawGuide();
+    for (const s of strokes){
+      if (s.points.length < 2) continue;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.size;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(s.points[0].x, s.points[0].y);
+      for (let i=1;i<s.points.length;i++) ctx.lineTo(s.points[i].x, s.points[i].y);
+      ctx.stroke();
+    }
+  }
+
+  function start(e){
+    e.preventDefault();
+    drawing = true;
+    const p = pos(e);
+    currentStroke = {
+      color: document.getElementById('color').value,
+      size: parseInt(document.getElementById('size').value),
+      points: [p]
+    };
+  }
+  function move(e){
+    if (!drawing) return;
+    e.preventDefault();
+    const p = pos(e);
+    currentStroke.points.push(p);
+    redraw();
+    ctx.strokeStyle = currentStroke.color;
+    ctx.lineWidth = currentStroke.size;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    const pts = currentStroke.points;
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+  }
+  function end(){
+    if (!drawing) return;
+    drawing = false;
+    if (currentStroke && currentStroke.points.length > 1) strokes.push(currentStroke);
+    currentStroke = null;
+    redraw();
+  }
+
+  canvas.addEventListener('mousedown', start);
+  canvas.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', end);
+  canvas.addEventListener('touchstart', start, {passive:false});
+  canvas.addEventListener('touchmove', move, {passive:false});
+  canvas.addEventListener('touchend', end);
+
+  document.getElementById('size').addEventListener('input', function(){
+    document.getElementById('size-out').textContent = this.value;
+  });
+
+  document.getElementById('undo').addEventListener('click', function(){
+    strokes.pop();
+    redraw();
+  });
+  document.getElementById('clear').addEventListener('click', function(){
+    strokes = [];
+    redraw();
+  });
+
+  document.getElementById('download').addEventListener('click', function(){
+    const branch = document.getElementById('branch').value.trim();
+    const empid = document.getElementById('empid').value.trim();
+    const statusEl = document.getElementById('status');
+
+    if (!branch || !empid){
+      statusEl.textContent = '支店名と社員番号を入力してください';
+      statusEl.style.color = '#a32d2d';
+      return;
+    }
+    if (strokes.length === 0){
+      statusEl.textContent = '何も描かれていません';
+      statusEl.style.color = '#a32d2d';
+      return;
+    }
+
+    const out = document.createElement('canvas');
+    out.width = W; out.height = H;
+    const octx = out.getContext('2d');
+    for (const s of strokes){
+      if (s.points.length < 2) continue;
+      octx.strokeStyle = s.color;
+      octx.lineWidth = s.size;
+      octx.lineCap = 'round';
+      octx.lineJoin = 'round';
+      octx.beginPath();
+      octx.moveTo(s.points[0].x, s.points[0].y);
+      for (let i=1;i<s.points.length;i++) octx.lineTo(s.points[i].x, s.points[i].y);
+      octx.stroke();
+    }
+
+    const link = document.createElement('a');
+    link.download = branch + '_' + empid + '.png';
+    link.href = out.toDataURL('image/png');
+    link.click();
+
+    statusEl.textContent = '保存しました。次はNotionフォームから提出してください。';
+    statusEl.style.color = '#0f6e56';
+  });
+})();
+</script>
+</body>
+</html>
